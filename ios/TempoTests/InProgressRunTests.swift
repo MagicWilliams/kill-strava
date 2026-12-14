@@ -470,8 +470,12 @@ final class InProgressRunTests: XCTestCase {
         XCTAssertNil(line.context["distance_m"], "how far he ran is health data; the report does not need it")
     }
 
+    /// Three outcomes lost the run, and they share one key so the EM can count losses with one
+    /// query. This list is the whole of that key: `.unfinished` is not on it, and the case below
+    /// is what keeps it off.
     func testEveryFailureToGetTheRunBackReportsTheSameKey() {
         let live = snapshot()
+        let saving = apply(started(), .endRequested(.liveScreen, at: t(1200)), .endConfirmed)
         let cases: [(InProgressRun.Recovery, String)] = [
             (Snapshot.recover(snapshot: live, session: nil, now: t(630)), "rescue_offered"),
             (Snapshot.recover(snapshot: live, session: nil, now: t(630 + Snapshot.maxRescueAge)), "expired"),
@@ -481,7 +485,40 @@ final class InProgressRunTests: XCTestCase {
             let line = Snapshot.telemetry(for: outcome, snapshot: live, session: nil, now: t(630))
             XCTAssertEqual(line?.event, "recorder.recovery_failed", label)
             XCTAssertEqual(line?.context["outcome"], label)
+            XCTAssertEqual(line?.level, Telemetry.Level.warn, label)
         }
+
+        let kept = Snapshot.recover(snapshot: snapshot(saving, savedAtS: 1200), session: nil, now: t(1260))
+        XCTAssertEqual(kept.label, "unfinished", "the case list above is only sound while this holds")
+        XCTAssertNotEqual(
+            Snapshot.telemetry(for: kept, snapshot: live, session: nil, now: t(630))?.event,
+            "recorder.recovery_failed",
+            "a run that came back whole is not a failure to get the run back")
+    }
+
+    /// 2026-12: one account relaunched onto the save screen, saved the run from the snapshot's
+    /// own curve, and left two `recorder.recovery_failed` warns behind it — for a run that was
+    /// never lost (#314). `.unfinished` is the one recovery outcome the table documents as not a
+    /// loss, so it gets its own key, at `info`, and keeps its `outcome` label so the rows already
+    /// in `app_events` still mean what they said.
+    func testComingBackOnTheSaveScreenIsReportedAsAResumeNotAFailure() {
+        let saving = apply(started(), .endRequested(.liveScreen, at: t(1200)), .endConfirmed)
+        let killed = snapshot(saving, savedAtS: 1200)
+        let outcome = Snapshot.recover(snapshot: killed, session: nil, now: t(1260))
+        guard case .unfinished = outcome else { return XCTFail("expected .unfinished, got \(outcome)") }
+
+        guard let line = Snapshot.telemetry(for: outcome, snapshot: killed, session: nil, now: t(1260))
+        else { return XCTFail("a relaunch onto the save screen is still worth seeing") }
+
+        XCTAssertEqual(line.event, "recorder.save_resumed")
+        XCTAssertEqual(line.level, .info, "nothing was being recorded, so nothing was lost")
+        XCTAssertEqual(line.context["outcome"], "unfinished", "the outcome label outlives the key change")
+        XCTAssertEqual(line.context["gap_s"], "60")
+        XCTAssertEqual(line.context["kind"], "outdoor")
+        XCTAssertNil(line.context["distance_m"], "how far he ran is health data")
+
+        XCTAssertNotNil(RecorderTelemetry.Event(rawValue: line.event),
+                        "an unregistered key is dropped unreported by the service")
     }
 
     func testAClearLaunchReportsNothing() {

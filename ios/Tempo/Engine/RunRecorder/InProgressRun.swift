@@ -373,8 +373,17 @@ struct InProgressRun: Codable, Equatable {
 
     // MARK: - Telemetry
 
-    /// The `recorder.recovered` / `recorder.recovery_failed` line for an outcome (#115, #131),
-    /// built here so what gets reported is pinned by the same tests as the decision.
+    /// The `recorder.recovered` / `recorder.save_resumed` / `recorder.recovery_failed` line for
+    /// an outcome (#115, #131), built here so what gets reported is pinned by the same tests as
+    /// the decision.
+    ///
+    /// The level comes back with the event because it *is* the decision: whether an outcome kept
+    /// the run or lost it is known here and nowhere else. It used to be re-derived at the call
+    /// site as "anything but `.recovered` is a warning", which is how `.unfinished` — the one
+    /// recovery the table documents as not a loss — spent its life reporting as a failure (#314).
+    ///
+    /// Every event returned here must be a registered `RecorderTelemetry.Event`; the service
+    /// looks it up by raw value and an unregistered key would be dropped unreported.
     ///
     /// Counts, durations and enum-ish strings only — `Telemetry`'s rule. No distance: how far
     /// he ran is health data, and the recovery report does not need it to be useful.
@@ -383,7 +392,7 @@ struct InProgressRun: Codable, Equatable {
         snapshot: InProgressRun?,
         session: SessionRecovery?,
         now: Date
-    ) -> (event: String, context: [String: String])? {
+    ) -> (event: String, level: Telemetry.Level, context: [String: String])? {
         guard recovery != .nothing else { return nil }
         var context: [String: String] = ["outcome": recovery.label]
         if let snapshot {
@@ -393,9 +402,16 @@ struct InProgressRun: Codable, Equatable {
         }
         if let session { context["session_paused"] = session.isPaused ? "true" : "false" }
         switch recovery {
-        case .resume: return ("recorder.recovered", context)
-        case .rescue, .expired, .unfinished, .orphanSession: return ("recorder.recovery_failed", context)
-        case .nothing: return nil
+        case .resume:
+            return (RecorderTelemetry.Event.recovered.rawValue, .info, context)
+        case .unfinished:
+            // Nothing was recording when the app died, so nothing was lost. The run is whole and
+            // back on the save screen; that is worth seeing, but it is not a failure.
+            return (RecorderTelemetry.Event.saveResumed.rawValue, .info, context)
+        case .rescue, .expired, .orphanSession:
+            return (RecorderTelemetry.Event.recoveryFailed.rawValue, .warn, context)
+        case .nothing:
+            return nil
         }
     }
 }
