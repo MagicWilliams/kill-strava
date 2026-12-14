@@ -53,8 +53,8 @@ final class RecorderTelemetryTests: XCTestCase {
     func testEventNamesArePinned() {
         XCTAssertEqual(RecorderTelemetry.Event.allCases.map(\.rawValue), [
             "recorder.started", "recorder.paused", "recorder.resumed", "recorder.interrupted",
-            "recorder.recovered", "recorder.recovery_failed", "recorder.saved",
-            "recorder.save_failed", "recorder.discarded",
+            "recorder.recovered", "recorder.recovery_failed", "recorder.save_resumed",
+            "recorder.saved", "recorder.save_failed", "recorder.discarded",
         ])
     }
 

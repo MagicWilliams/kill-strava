@@ -39,6 +39,12 @@ enum RecorderTelemetry {
         /// only that code knows *which* outcome it was. See `lines(from:on:to:)`.
         case recovered = "recorder.recovered"
         case recoveryFailed = "recorder.recovery_failed"
+        /// Relaunched straight back onto the save screen. The app died on the save screen or
+        /// part-way through the write, so nothing was being recorded and nothing was lost
+        /// (#314): the run is whole and a Retry is waiting. Its own key, at `info`, because a
+        /// key that cannot tell "we kept your run" from "we lost your run" makes the only
+        /// recorder signal we have worse than nothing.
+        case saveResumed = "recorder.save_resumed"
         /// In Apple Health, with what happened to its Tempo row alongside.
         case saved = "recorder.saved"
         case saveFailed = "recorder.save_failed"

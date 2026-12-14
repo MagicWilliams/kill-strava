@@ -565,7 +565,8 @@ final class WorkoutRecorder {
     /// reaches the state it decided the way it reaches every state: the snapshot's own state,
     /// then `.interrupted(.appTerminated)` stamped at the snapshot's last write, then — if the
     /// session came back — `.recovered(sessionPaused:)`, all through `send`. The recovery
-    /// itself is reported once, as `recorder.recovered` or `recorder.recovery_failed`.
+    /// itself is reported once, as `recorder.recovered`, `recorder.save_resumed` or
+    /// `recorder.recovery_failed`.
     ///
     /// Does nothing if a run is already under way in this process: nothing on disk outranks
     /// the run in front of him.
@@ -586,7 +587,9 @@ final class WorkoutRecorder {
         let outcome = InProgressRun.recover(snapshot: snapshot, session: ours?.info, now: now)
         if let found = InProgressRun.telemetry(for: outcome, snapshot: snapshot, session: ours?.info, now: now),
            let event = RecorderTelemetry.Event(rawValue: found.event) {
-            report([RecorderTelemetry.Line(event: event, level: event == .recovered ? .info : .warn, context: found.context)])
+            // The level travels with the event: which outcomes kept the run is the engine's
+            // call, not a rule re-derived here from the event name (#314).
+            report([RecorderTelemetry.Line(event: event, level: found.level, context: found.context)])
         }
 
         switch outcome {
