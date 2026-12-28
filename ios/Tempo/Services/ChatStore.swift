@@ -104,7 +104,7 @@ struct ChatMessage: Identifiable, Equatable {
         case applying     // write in flight — card shows progress
         case applied      // success — card stays as evidence
         case dismissed
-        case failed       // error — buttons return, retryable
+        case failed       // error — buttons return; Retry only if the error was retriable (#317)
 
         /// What gets written to the DB. `applying` deliberately never persists: an app
         /// killed mid-write cannot know whether the write landed, so the row stays
@@ -141,6 +141,16 @@ final class ChatStore: ObservableObject {
     /// Apart from `errorText` because it isn't a connection failure, and the screen shouldn't
     /// draw it in the color of one (`UsageLimit`).
     @Published private(set) var usageNotice: String?
+
+    /// Cards whose last failure was their own stated facts, so Confirm would reach the same
+    /// `throw` again (`ConfirmRetry`, #317). The card drops its Retry and points at the coach.
+    ///
+    /// In memory, not in `coach_messages`, and deliberately. `action_state` has a CHECK
+    /// constraint on four values (migration 0007) and an unknown one decodes to `.pending`,
+    /// so a fifth state would need a migration and would still re-offer the card as a fresh
+    /// one on every build already installed. After a relaunch the card is `.failed` again and
+    /// offers one Retry, which re-earns its place here. One wasted tap is the whole cost.
+    @Published private(set) var rejectedCards: Set<UUID> = []
 
     /// The conversation this store is reading and writing.
     ///
@@ -422,6 +432,7 @@ final class ChatStore: ObservableObject {
               proposalStatus(messageID) == .live else { return false }
         errorText = nil
         usageNotice = nil
+        rejectedCards.remove(messageID)
         messages[idx].actionState = .applying
         busyLabel = Self.busyLabel(for: action.type)
         defer { busyLabel = nil }
@@ -467,6 +478,9 @@ final class ChatStore: ObservableObject {
                 usageNotice = refusal.message
                 return false
             }
+            // A rejection the card earned on its own content: Confirm would resend the same
+            // payload and reach the same throw, so the card stops offering it (#317).
+            if !ConfirmRetry.isRetriable(error) { rejectedCards.insert(messageID) }
             Telemetry.error("coach.action_failed", error, context: Self.failureContext(type: action.type, error: error))
             errorText = (error as? ActionError)?.message
                 ?? (error as? RunCorrection.Rejection)?.message
@@ -513,6 +527,7 @@ final class ChatStore: ObservableObject {
               messages[idx].actionState.isOpenOffer,
               proposalStatus(messageID) == .live else { return }
         messages[idx].actionState = .dismissed
+        rejectedCards.remove(messageID)
         persist(.dismissed, for: messageID)
         append(.user, "Dismissed: \(action.displaySummary)")
         // Nothing was written, so there is nothing to re-read — the current context is current.
@@ -914,29 +929,6 @@ final class ChatStore: ObservableObject {
               !fact.isEmpty else { throw ActionError.badParams }
         try await CoachThreadService.remember(fact, threadID: threadID)
         carried.facts.insert(fact, at: 0)
-    }
-
-    /// `message` is what the athlete reads under a card that didn't go through. A bare
-    /// "didn't go through" left David tapping Confirm on a card that could never succeed.
-    private enum ActionError: Error {
-        case badParams
-        /// `plan` turned the card away for something on it (#184: `distance_required`). Same
-        /// words as `badParams` for the athlete; the reason is for `coach.action_failed`.
-        case planRefused(String)
-        /// An end_goal card with no goal or plan left to end (#238).
-        case nothingToEnd
-        /// `plan` is out of allowance for now. Nothing is wrong with the card.
-        case usageLimited(UsageLimit.Refusal)
-        var message: String {
-            switch self {
-            case .badParams, .planRefused:
-                return "That card is missing something the plan needs. Ask the coach to propose it again."
-            case .nothingToEnd:
-                return GoalRetirement.nothingToEnd
-            case .usageLimited(let refusal):
-                return refusal.message
-            }
-        }
     }
 
     /// `coach.action_failed` context beyond the action type. A function's HTTP error used to
