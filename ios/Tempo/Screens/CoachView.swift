@@ -424,6 +424,10 @@ struct CoachView: View {
         var closed: OpenProposal.Reason?
         if case .closed(let reason) = chat.proposalStatus(messageID) { closed = reason }
         let state = closed == nil ? cardState : .dismissed
+        // A failure the card earned on its own stated facts. Confirm resends that payload
+        // unchanged, so it would reach the identical throw: what this card needs is the
+        // coach, not another tap (#317).
+        let rejected = state == .failed && chat.rejectedCards.contains(messageID)
         return VStack(alignment: .leading, spacing: 10) {
             SectionLabel(actionTitle(action.type), color: borderColor(for: state))
             Text(action.displaySummary)
@@ -467,21 +471,27 @@ struct CoachView: View {
                     }
                 } else {
                     if state == .failed {
-                        Text("That didn't go through. Confirm to retry.")
+                        Text(rejected
+                             ? "This card can't be applied as it stands. Tell the coach what to change, and confirm the card it sends back."
+                             : "That didn't go through. Confirm to retry.")
                             .font(Tokens.Font.ui(12)).foregroundStyle(Tokens.Palette.danger)
                     }
                     HStack(spacing: 8) {
-                        Button {
-                            Task { _ = await chat.confirm(messageID, runStore: store) }
-                        } label: {
-                            Text(state == .failed ? "Retry" : "Confirm")
-                                .font(Tokens.Font.ui(14, .bold))
-                                .foregroundStyle(Tokens.Palette.onVolt)
-                                .padding(.horizontal, 18).padding(.vertical, 9)
-                                .background(Tokens.Palette.volt)
-                                .clipShape(Capsule())
+                        // No Retry on a rejected card: the only button left is the one that
+                        // clears it, and the line above says what to do instead (#317).
+                        if !rejected {
+                            Button {
+                                Task { _ = await chat.confirm(messageID, runStore: store) }
+                            } label: {
+                                Text(state == .failed ? "Retry" : "Confirm")
+                                    .font(Tokens.Font.ui(14, .bold))
+                                    .foregroundStyle(Tokens.Palette.onVolt)
+                                    .padding(.horizontal, 18).padding(.vertical, 9)
+                                    .background(Tokens.Palette.volt)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(Pressable())
                         }
-                        .buttonStyle(Pressable())
                         Button {
                             Task { await chat.dismiss(messageID, runStore: store) }
                         } label: {
